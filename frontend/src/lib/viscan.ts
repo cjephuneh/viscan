@@ -254,16 +254,60 @@ function postJson<T>(path: string, body: unknown): Promise<T> {
   });
 }
 
-export function interpretImage(
+const UPLOAD_MAX_SIDE = 1280;
+const UPLOAD_SKIP_BYTES = 400 * 1024;
+
+/** Resize oversized camera photos before upload so clinic uploads finish in <1s. */
+async function prepareUpload(file: File): Promise<{ blob: Blob; filename: string }> {
+  if (
+    file.size <= UPLOAD_SKIP_BYTES ||
+    typeof createImageBitmap !== "function" ||
+    typeof document === "undefined"
+  ) {
+    return { blob: file, filename: file.name };
+  }
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const longest = Math.max(bitmap.width, bitmap.height);
+      if (longest <= UPLOAD_MAX_SIDE && file.size <= 750 * 1024) {
+        return { blob: file, filename: file.name };
+      }
+      const scale = longest > UPLOAD_MAX_SIDE ? UPLOAD_MAX_SIDE / longest : 1;
+      const width = Math.max(1, Math.round(bitmap.width * scale));
+      const height = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return { blob: file, filename: file.name };
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+      if (!blob || blob.size >= file.size) return { blob: file, filename: file.name };
+      const stem = file.name.replace(/\.[^.]+$/, "") || "via";
+      return { blob, filename: `${stem}.jpg` };
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return { blob: file, filename: file.name };
+  }
+}
+
+export async function interpretImage(
   file: File,
   visit: VisitDetails,
   intakeId?: number,
   /** Optional pre-acetic-acid view of the same cervix (baseline for the model). */
   beforeFile?: File | null,
 ): Promise<Interpretation> {
+  const [mainUpload, beforeUpload] = await Promise.all([
+    prepareUpload(file),
+    beforeFile ? prepareUpload(beforeFile) : Promise.resolve(null),
+  ]);
   const form = new FormData();
-  form.append("image", file);
-  if (beforeFile) form.append("image_before", beforeFile);
+  form.append("image", mainUpload.blob, mainUpload.filename);
+  if (beforeUpload) form.append("image_before", beforeUpload.blob, beforeUpload.filename);
   if (intakeId) form.append("intake_id", String(intakeId));
   const fields: Record<string, string> = {
     patient_external_id: visit.patientId.trim(),

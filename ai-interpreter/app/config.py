@@ -63,6 +63,11 @@ class Config:
         "VISION_API_URL", "https://api.openai.com/v1/chat/completions",
     ).strip()
     VISION_API_TIMEOUT_SECONDS = int(os.getenv("VISION_API_TIMEOUT_SECONDS", "90"))
+    # Hosted-image speed knobs. Lower max side + detail=low cut OpenAI vision latency.
+    VISION_IMAGE_MAX_SIDE = int(os.getenv("VISION_IMAGE_MAX_SIDE", "1024"))
+    VISION_IMAGE_DETAIL = os.getenv("VISION_IMAGE_DETAIL", "").strip().lower()
+    VISION_MAX_TOKENS = int(os.getenv("VISION_MAX_TOKENS", "2000"))
+    VISION_REASONING_EFFORT = os.getenv("VISION_REASONING_EFFORT", "").strip().lower()
     FEWSHOT_EXAMPLES = int(os.getenv("FEWSHOT_EXAMPLES", "2"))
     # Extra model servers that read the same image at the same time as the selected interpreter.
     PANEL_URLS = os.getenv("PANEL_URLS", "")

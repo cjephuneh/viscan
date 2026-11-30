@@ -25,7 +25,7 @@ def _embed_source(dest: Path) -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for folder in ("app", "scripts"):
-            for path in (dest / folder).rglob("*"):
+            for path in sorted((dest / folder).rglob("*")):
                 if path.is_file() and "__pycache__" not in path.parts and not path.name.endswith(".pyc"):
                     archive.write(path, path.relative_to(dest).as_posix())
         archive.write(dest / "requirements-model.txt", "requirements-model.txt")
