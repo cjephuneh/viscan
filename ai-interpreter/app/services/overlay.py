@@ -52,5 +52,5 @@ def render_overlay(image: bytes | Path, interpretation) -> bytes:
     draw.text((w / 2 - 8, 6), "12", fill=(255, 255, 255, 200), font=font)
 
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    img.quantize(colors=256, method=Image.Quantize.FASTOCTREE).save(buf, format="PNG", optimize=True)
     return buf.getvalue()
