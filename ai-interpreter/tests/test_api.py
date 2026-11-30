@@ -82,6 +82,8 @@ def client(tmp_path):
         "UPLOAD_DIR": tmp_path,
         "INTERPRETER_MODE": "heuristic",
         "API_KEY": "",
+        "FEWSHOT_EXAMPLES": 2,
+        "AVATAR_API_URL": "",
     })
     return app.test_client()
 
@@ -873,6 +875,58 @@ def test_hosted_mode_marks_a_non_via_image_inadequate(monkeypatch):
     )
     assert result["via_result"] == "INADEQUATE"
     assert result["image_adequacy"]["adequate"] is False
+
+
+def test_hosted_mode_payload_for_reasoning_and_standard_models(monkeypatch):
+    from app.services.interpreter import build_interpreter
+
+    captured = []
+    reading = model_result(via_result="VIA_NEGATIVE", area=0, lesions=[])
+
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"choices": [{"message": {"content": json.dumps(reading)}}]}).encode()
+
+    def fake_open(request, timeout):
+        captured.append(json.loads(request.data))
+        return FakeResp()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_open)
+
+    std = build_interpreter({
+        "INTERPRETER_MODE": "hosted",
+        "VISION_API_KEY": "secret",
+        "VISION_MODEL": "gpt-4.1-mini",
+        "VISION_IMAGE_MAX_SIDE": 512,
+        "VISION_IMAGE_DETAIL": "low",
+        "VISION_MAX_TOKENS": 900,
+    })
+    std.interpret(cervix_image(False), {}, [])
+    assert captured[0]["max_tokens"] == 900
+    assert captured[0]["temperature"] == 0
+    assert "reasoning_effort" not in captured[0]
+    assert captured[0]["messages"][1]["content"][-1]["image_url"]["detail"] == "low"
+
+    reasoning = build_interpreter({
+        "INTERPRETER_MODE": "hosted",
+        "VISION_API_KEY": "secret",
+        "VISION_MODEL": "gpt-5",
+        "VISION_IMAGE_MAX_SIDE": 512,
+        "VISION_IMAGE_DETAIL": "auto",
+        "VISION_MAX_TOKENS": 900,
+    })
+    reasoning.interpret(cervix_image(False), {}, [])
+    assert captured[1]["max_completion_tokens"] == 900
+    assert "max_tokens" not in captured[1]
+    assert "temperature" not in captured[1]
+    assert captured[1]["reasoning_effort"] == "minimal"
+    assert captured[1]["messages"][1]["content"][-1]["image_url"]["detail"] == "auto"
 
 
 def test_remote_mode_stores_the_reading_from_any_runtime(client, monkeypatch):
