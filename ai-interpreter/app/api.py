@@ -190,7 +190,8 @@ def get_interpretation(interp_id):
 def get_overlay(interp_id):
     interp = _get_or_404(AIInterpretation, interp_id)
     png = render_overlay(_image_bytes_or_404(interp.image), interp)
-    return Response(png, mimetype="image/png")
+    return Response(png, mimetype="image/png",
+                    headers={"Cache-Control": "private, max-age=86400"})
 
 
 @api_bp.get("/interpretations/<int:interp_id>/report")

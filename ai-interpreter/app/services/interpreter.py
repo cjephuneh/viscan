@@ -19,18 +19,24 @@ after acetic acid ("acetic_acid"). If the image is a green/red-free filter view,
 (VILI, mahogany/yellow staining), a native/saline view without acetowhitening, a microscopy \
 or cytology slide, or not a cervix, set via_result to INADEQUATE and explain why.
 
+Judge image_adequacy, obscured_by, cancer_red_flags, and via_result strictly from what is \
+actually visible in the photo — never infer obscuring blood or contact bleeding from patient \
+symptoms (e.g. reported postcoital bleeding) if it is not visible on the cervix.
+
 Apply standard VIA criteria (WHO / IARC):
 - VIA_NEGATIVE: no acetowhite lesions; or faint, translucent, patchy or line-like whitening; \
 acetowhite areas far from the squamocolumnar junction (SCJ); nabothian cysts, polyps, \
-cervicitis, or ectropion without distinct acetowhite epithelium.
+cervicitis, or ectropion (red columnar epithelium around the os) without distinct dense acetowhite epithelium.
 - VIA_POSITIVE: distinct, well-defined, dense (opaque / "dull white") acetowhite areas \
 touching or adjacent to the SCJ, or dense acetowhitening of a polyp's surface.
-- SUSPICIOUS_FOR_CANCER: cauliflower-like / fungating mass, ulceration, contact bleeding, \
-or an irregular raised growth.
-- INADEQUATE: cervix not fully visible, SCJ cannot be assessed, heavy blood/mucus/discharge, \
-poor focus or lighting, or the image is not a cervix after acetic acid.
+- SUSPICIOUS_FOR_CANCER: visible cauliflower-like / fungating mass, true ulcer with raised irregular margins, \
+or active friable bleeding/necrosis on the cervix.
+- INADEQUATE: ONLY when the photo cannot be interpreted at all — not a post-acetic-acid cervix photo, \
+severely blurred/dark/overexposed, or the cervix/TZ is mostly hidden behind heavy blood, thick mucus, or speculum. \
+Do NOT return INADEQUATE for cervical ectropion, mild mucus/blood, speculum edges, or a partially visible SCJ (Type 3 TZ) \
+when the visible cervix can still be assessed.
 
-Blood alone is not a sign of cancer: bleeding from speculum or swab contact on an otherwise \
+Blood alone is not a sign of cancer: minor bleeding from speculum or swab contact on an otherwise \
 smooth cervix is common. Reserve SUSPICIOUS_FOR_CANCER for a visible mass, exophytic or \
 fungating growth, or a true ulcer with irregular raised margins.
 
@@ -53,11 +59,11 @@ endocervically
 Use 0 for every component when there is no lesion.
 
 histology_likelihood is your estimated probability distribution (sums to 1) of the most \
-severe histology if this cervix were biopsied. differential lists alternative explanations \
-for what is seen. key_observations are short factual bullet points for the clinician. \
-recommended_checks are concrete things the clinician should verify at the bedside. \
-patient_explanation is 2-3 calm, plain-language sentences a nurse could read to the patient, \
-with no jargon and no definitive cancer statements.
+severe histology if this cervix were biopsied. Keep text fields concise: differential lists \
+up to 2 brief alternatives; key_observations has up to 3 short factual bullets (<=12 words each); \
+recommended_checks has up to 2 concrete bedside checks (<=12 words each); \
+patient_explanation is 1-2 short, calm, plain-language sentences a nurse could read to the patient, \
+with no jargon and no definitive cancer statements; rationale is 1-2 concise sentences.
 
 Be calibrated: confidence is your probability that a VIA-trained expert panel would assign \
 the same via_result. If uncertain between NEGATIVE and POSITIVE, lean POSITIVE (screening \
@@ -653,8 +659,16 @@ def _jpeg_data_url(image_bytes: bytes, max_side: int = 1024) -> str:
     return f"data:image/jpeg;base64,{encoded}"
 
 
+def _hosted_image_part(image_bytes: bytes, max_side: int, detail: str = "") -> dict:
+    image_url: dict = {"url": _jpeg_data_url(image_bytes, max_side)}
+    if detail in ("low", "high", "auto"):
+        image_url["detail"] = detail
+    return {"type": "image_url", "image_url": image_url}
+
+
 def _hosted_messages(context: dict, examples: list[ReferenceExample],
-                     before_bytes: bytes | None, image_bytes: bytes) -> list[dict]:
+                     before_bytes: bytes | None, image_bytes: bytes,
+                     max_side: int = 1024, detail: str = "") -> list[dict]:
     content: list[dict] = [{"type": "text", "text": _context_text(context)}]
     if examples:
         content.append({
@@ -667,29 +681,27 @@ def _hosted_messages(context: dict, examples: list[ReferenceExample],
             if ex.notes:
                 label += f" Notes: {ex.notes}"
             content.append({"type": "text", "text": label})
-            content.append({
-                "type": "image_url",
-                "image_url": {"url": _jpeg_data_url(ex.image_bytes, 512)},
-            })
+            content.append(_hosted_image_part(ex.image_bytes, min(512, max_side), detail))
     if before_bytes:
         content.append({
             "type": "text",
             "text": "Baseline: native (pre-acetic-acid) view of the same cervix, taken before acetic acid "
                     "was applied. Use it only to judge what changed after acetic acid.",
         })
-        content.append({
-            "type": "image_url",
-            "image_url": {"url": _jpeg_data_url(before_bytes, 768)},
-        })
+        content.append(_hosted_image_part(before_bytes, min(768, max_side), detail))
     content.append({
         "type": "text",
         "text": "Exam image: cervix about 1 minute after 3-5% acetic acid. Return the VIA JSON.",
     })
-    content.append({"type": "image_url", "image_url": {"url": _jpeg_data_url(image_bytes)}})
+    content.append(_hosted_image_part(image_bytes, max_side, detail))
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": content},
     ]
+
+
+def _is_reasoning_model(model: str) -> bool:
+    return model.strip().lower().startswith(("gpt-5", "o1", "o3", "o4"))
 
 
 class HostedVisionInterpreter:
@@ -700,24 +712,41 @@ class HostedVisionInterpreter:
     model = "gpt-4o"
 
     def __init__(self, api_key: str, model: str = "gpt-4o",
-                 url: str = "https://api.openai.com/v1/chat/completions", timeout: int = 90):
+                 url: str = "https://api.openai.com/v1/chat/completions", timeout: int = 90,
+                 image_max_side: int = 1024, image_detail: str = "", max_tokens: int = 2000,
+                 reasoning_effort: str = ""):
         self.api_key = api_key
         self.model = model or "gpt-4o"
         self.url = url
         self.timeout = timeout
+        self.image_max_side = max(256, int(image_max_side or 1024))
+        self.image_detail = (image_detail or "").strip().lower()
+        self.max_tokens = max(256, int(max_tokens or 2000))
+        self.reasoning_effort = (reasoning_effort or "").strip().lower()
 
     def interpret(self, image_bytes: bytes, context: dict, examples: list[ReferenceExample],
                   before_bytes: bytes | None = None) -> dict:
         import urllib.error
         import urllib.request
 
-        body = json.dumps({
+        payload_body: dict[str, Any] = {
             "model": self.model,
-            "temperature": 0,
-            "max_tokens": 2000,
-            "messages": _hosted_messages(context, examples, before_bytes, image_bytes),
+            "messages": _hosted_messages(
+                context, examples, before_bytes, image_bytes,
+                max_side=self.image_max_side, detail=self.image_detail,
+            ),
             "response_format": {"type": "json_schema", "json_schema": VIA_SCHEMA},
-        }).encode()
+        }
+        if _is_reasoning_model(self.model):
+            payload_body["max_completion_tokens"] = self.max_tokens
+            # Default gpt-5 to minimal reasoning so VIA screening stays ~3-5s unless overridden.
+            effort = self.reasoning_effort or ("minimal" if self.model.strip().lower().startswith("gpt-5") else "")
+            if effort:
+                payload_body["reasoning_effort"] = effort
+        else:
+            payload_body["temperature"] = 0
+            payload_body["max_tokens"] = self.max_tokens
+        body = json.dumps(payload_body).encode()
         request = urllib.request.Request(
             self.url,
             data=body,
@@ -777,6 +806,10 @@ def build_interpreter(config) -> ViaInterpreter:
             name or "gpt-4o",
             (config.get("VISION_API_URL") or "https://api.openai.com/v1/chat/completions").strip(),
             int(config.get("VISION_API_TIMEOUT_SECONDS") or 90),
+            int(config.get("VISION_IMAGE_MAX_SIDE") or 1024),
+            (config.get("VISION_IMAGE_DETAIL") or "").strip(),
+            int(config.get("VISION_MAX_TOKENS") or 2000),
+            (config.get("VISION_REASONING_EFFORT") or "").strip(),
         )
     if engine == "remote":
         url = (config.get("REMOTE_MODEL_URL") or config.get("COLAB_MODEL_URL") or "").strip()
