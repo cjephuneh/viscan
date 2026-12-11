@@ -1,0 +1,36 @@
+# VIScan training platform. Runs on the GPU server.
+#
+#   cp .env.example .env            # set VT_DATA_ROOT and VT_BIND
+#   docker compose --profile build build base   # job image (big, once)
+#   docker compose up -d --build api
+#
+# The API is the only thing trainers talk to. It starts each job in its own
+# container from viscan-train-base, so it needs the Docker socket. Trainer code
+# never gets the socket.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: viscan-train-api:latest
+    container_name: viscan-train
+    restart: unless-stopped
+    environment:
+      VT_DATA_ROOT: ${VT_DATA_ROOT:?set VT_DATA_ROOT in .env}
+      VT_JOB_IMAGE: viscan-train-base:latest
+      VT_JOB_MEM_LIMIT: ${VT_JOB_MEM_LIMIT:-11g}
+      VT_MAX_HOURS: ${VT_MAX_HOURS:-48}
+    volumes:
+      # Same path inside and outside: job containers are started by the host's
+      # Docker, so the folders it mounts must be host paths.
+      - ${VT_DATA_ROOT}:${VT_DATA_ROOT}
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "${VT_BIND:-127.0.0.1}:8700:8700"
+
+  base:
+    build:
+      context: .
+      dockerfile: images/base/Dockerfile
+    image: viscan-train-base:latest
+    profiles: ["build"]

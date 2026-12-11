@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VIScan training</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1410);--ink:light-dark(#111,#e6efe9);--mute:light-dark(#5a645e,#93a69b);--line:light-dark(#dde3df,#22332a);--card:light-dark(#f4f7f5,#13201a);--em:#00a86b;--bad:#d6334a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px max(4vw,14px);border-top:6px solid var(--em);border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0}
+h2{font-size:16px;margin:0 0 10px}
+main{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;padding:20px max(4vw,14px);max-width:1500px;margin:0 auto}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--card);border-radius:8px;padding:16px}
+input,button{font:inherit;font-size:15px;min-height:40px;border-radius:6px;border:1px solid var(--line);padding:6px 10px;background:var(--bg);color:var(--ink)}
+button{cursor:pointer;font-weight:600}
+button.primary{background:var(--em);border-color:var(--em);color:#04140d}
+button:focus-visible,input:focus-visible,tr:focus-visible{outline:2px solid var(--em);outline-offset:1px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+tbody tr{cursor:pointer}tbody tr:hover,tbody tr.sel{background:var(--bg)}
+.scroll{overflow-x:auto}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:700;background:var(--line)}
+.s-running,.s-starting{background:#ffe08a;color:#3a2c00}.s-succeeded{background:var(--em);color:#04140d}
+.s-failed,.s-timed_out{background:var(--bad);color:#fff}.s-queued{background:#cfe3ff;color:#06264d}
+pre{background:#0b1310;color:#d8efe3;padding:12px;border-radius:6px;font-size:12.5px;line-height:1.45;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;margin:0}
+.muted{color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:0 0 12px;font-size:14px}dt{color:var(--mute)}dd{margin:0;overflow-wrap:anywhere}
+.chart{width:100%;height:200px;display:block;margin:6px 0 12px;color:var(--em)}
+code{font-size:13px;background:var(--bg);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+#start pre{max-height:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>VIScan training</h1>
+  <form id="login" class="row">
+    <label for="tok" class="muted">Token</label>
+    <input id="tok" type="password" autocomplete="off" placeholder="vt_..." size="28">
+    <button class="primary">Connect</button>
+    <span id="who" class="muted"></span>
+  </form>
+</header>
+<main>
+  <div style="display:grid;gap:20px;align-content:start">
+    <section>
+      <div class="row" style="justify-content:space-between"><h2>Jobs</h2><span id="health" class="muted"></span></div>
+      <div class="scroll"><table><thead><tr><th>Job</th><th>Status</th><th>Owner</th><th>Entry</th><th>Dataset</th><th>Started</th><th>Time</th></tr></thead><tbody id="jobs"><tr><td colspan="7" class="muted">Connect with your token to see jobs.</td></tr></tbody></table></div>
+    </section>
+    <section><h2>Datasets</h2><div id="datasets" class="muted">-</div></section>
+    <section id="start"><h2>Start from your PC</h2>
+<pre id="howto"></pre></section>
+  </div>
+  <section id="detail"><h2>Job</h2><p class="muted">Pick a job on the left.</p></section>
+</main>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let token='';try{token=localStorage.getItem('vt_token')||''}catch(e){}
+let selected=null,logOffset=0,logTimer=null;
+const api=async(path,opts={})=>{const r=await fetch(path,{...opts,headers:{...(opts.headers||{}),Authorization:'Bearer '+token}});if(!r.ok){let d;try{d=(await r.json()).detail}catch(e){d=r.statusText}throw new Error(d)}return r};
+const fmtT=t=>t?new Date(t*1000).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'-';
+const fmtD=s=>{if(s==null)return '-';s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h}h ${m}m`:`${m}m ${s%60}s`};
+const pill=s=>`<span class="pill s-${esc(s)}">${esc(s.replace('_',' '))}</span>`;
+const ds=j=>j.spec.dataset?`${j.spec.dataset.name}:${j.spec.dataset.version}`:'-';
+$('#howto').textContent=`# once
+pip install ${location.origin}/sdk/viscan_train-0.1.0-py3-none-any.whl
+viscan-train login --url ${location.origin} --token <your token>
+
+# every run, from your code folder
+viscan-train run train.py --dataset malhari -- --steps 200
+
+# or from Python / a notebook
+from viscan_train import Client
+job = Client().run("train.py", dataset="malhari", args={"steps": 200})
+job.stream_logs(); job.download()
+
+# inside train.py
+from viscan_train import log, data_dir, output_dir
+log(step=step, loss=loss)        # shows as a chart here
+model.save_pretrained(output_dir())`;
+$('#tok').value=token;
+$('#login').addEventListener('submit',e=>{e.preventDefault();token=$('#tok').value.trim();try{localStorage.setItem('vt_token',token)}catch(e){}connect()});
+
+async function connect(){
+  if(!token)return;
+  try{const me=await (await api('/v1/me')).json();$('#who').textContent=`${me.name}${me.admin?' (admin)':''}`;refresh();loadDatasets()}
+  catch(e){$('#who').textContent=e.message}
+}
+async function refresh(){
+  try{
+    const [jobs,h]=await Promise.all([(await api('/v1/jobs?limit=100')).json(),(await fetch('/v1/health')).json()]);
+    const c=h.jobs||{};$('#health').textContent=`runner ${h.runner} · ${c.running||0} running · ${c.queued||0} queued`;
+    $('#jobs').innerHTML=jobs.length?jobs.map(j=>`<tr tabindex="0" data-id="${esc(j.id)}" class="${j.id===selected?'sel':''}"><td>${esc(j.spec.name||j.id)}</td><td>${pill(j.status)}</td><td>${esc(j.owner)}</td><td>${esc(j.spec.entry)}</td><td>${esc(ds(j))}</td><td>${fmtT(j.started_at||j.created_at)}</td><td>${fmtD(j.duration_seconds)}</td></tr>`).join(''):'<tr><td colspan="7" class="muted">No jobs yet.</td></tr>';
+  }catch(e){$('#health').textContent=e.message}
+}
+async function loadDatasets(){
+  const list=await (await api('/v1/datasets')).json();
+  $('#datasets').innerHTML=list.length?'<table><tbody>'+list.flatMap(d=>d.versions.map(v=>`<tr><td><code>${esc(d.name)}:${esc(v.version)}</code></td><td>${v.files} files</td><td>${v.size_mb} MB</td></tr>`)).join('')+'</tbody></table>':'No datasets yet. The admin uploads them.';
+}
+$('#jobs').addEventListener('click',e=>{const tr=e.target.closest('tr[data-id]');if(tr)openJob(tr.dataset.id)});
+$('#jobs').addEventListener('keydown',e=>{if(e.key==='Enter'){const tr=e.target.closest('tr[data-id]');if(tr)openJob(tr.dataset.id)}});
+
+async function openJob(id){
+  selected=id;logOffset=0;clearTimeout(logTimer);refresh();
+  const j=await (await api('/v1/jobs/'+encodeURIComponent(id))).json();
+  $('#detail').innerHTML=`<div class="row" style="justify-content:space-between"><h2>${esc(j.spec.name||j.id)}</h2><div class="row" id="acts"></div></div>
+  <dl><dt>Status</dt><dd id="st">${pill(j.status)} ${esc(j.error||'')}</dd><dt>Job id</dt><dd><code>${esc(j.id)}</code></dd><dt>Owner</dt><dd>${esc(j.owner)}</dd>
+  <dt>Command</dt><dd><code>${esc([j.spec.entry,...j.spec.args].join(' '))}</code></dd><dt>Dataset</dt><dd>${esc(ds(j))}</dd><dt>Base model</dt><dd>${esc(j.spec.base_model||'-')}</dd>
+  <dt>Limits</dt><dd>${j.spec.gpus} GPU, ${j.spec.max_hours} h</dd></dl>
+  <div id="charts"></div><h2>Log</h2><pre id="log"></pre><h2 style="margin-top:14px">Outputs</h2><div id="outs" class="muted">-</div>`;
+  if(!['succeeded','failed','cancelled','timed_out'].includes(j.status)){const b=document.createElement('button');b.textContent='Cancel job';b.onclick=async()=>{b.disabled=true;try{await api(`/v1/jobs/${encodeURIComponent(id)}/cancel`,{method:'POST'})}catch(e){b.textContent=e.message}};$('#acts').append(b)}
+  const dl=document.createElement('button');dl.textContent='Download outputs';dl.onclick=()=>download(`/v1/jobs/${encodeURIComponent(id)}/outputs/archive`,`${id}-outputs.tar.gz`,dl);$('#acts').append(dl);
+  pollLog(id);
+}
+async function pollLog(id){
+  if(id!==selected)return;
+  try{
+    const r=await (await api(`/v1/jobs/${encodeURIComponent(id)}/logs?offset=${logOffset}`)).json();
+    const pre=$('#log');const atEnd=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-20;
+    if(r.text){pre.textContent+=r.text;if(atEnd)pre.scrollTop=pre.scrollHeight}
+    logOffset=r.offset;$('#st').innerHTML=pill(r.status);
+    await drawMetrics(id);
+    if(r.done){loadOutputs(id);refresh();return}
+    logTimer=setTimeout(()=>pollLog(id),r.text?500:2500);
+  }catch(e){$('#log').textContent+='\n'+e.message}
+}
+async function drawMetrics(id){
+  const rows=await (await api(`/v1/jobs/${encodeURIComponent(id)}/metrics`)).json();
+  const keys=[...new Set(rows.flatMap(r=>Object.keys(r).filter(k=>k!=='time'&&k!=='step'&&typeof r[k]==='number')))].slice(0,4);
+  $('#charts').innerHTML=keys.map(k=>{
+    const pts=rows.map((r,i)=>[r.step??i,r[k]]).filter(p=>typeof p[1]==='number');
+    if(pts.length<2)return `<p class="muted">${esc(k)}: ${pts.length?esc(pts[0][1]):'-'}</p>`;
+    const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);const x0=Math.min(...xs),x1=Math.max(...xs)||1,y0=Math.min(...ys),y1=Math.max(...ys);
+    const W=600,H=200,P=34;const sx=x=>P+(x-x0)/((x1-x0)||1)*(W-P-8),sy=y=>H-22-(y-y0)/((y1-y0)||1)*(H-40);
+    const d=pts.map((p,i)=>(i?'L':'M')+sx(p[0]).toFixed(1)+','+sy(p[1]).toFixed(1)).join('');
+    return `<h2>${esc(k)} <span class="muted">last ${esc(+ys[ys.length-1].toPrecision(4))}</span></h2><svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(k)} by step"><text x="2" y="14" font-size="11" fill="gray">${esc(+y1.toPrecision(3))}</text><text x="2" y="${H-24}" font-size="11" fill="gray">${esc(+y0.toPrecision(3))}</text><text x="${W-8}" y="${H-6}" font-size="11" fill="gray" text-anchor="end">step ${esc(x1)}</text><path d="${d}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+  }).join('');
+}
+async function loadOutputs(id){
+  const files=await (await api(`/v1/jobs/${encodeURIComponent(id)}/outputs`)).json();
+  $('#outs').innerHTML=files.length?'<table><tbody>'+files.map(f=>`<tr><td><code>${esc(f.path)}</code></td><td>${(f.size_bytes/1e6).toFixed(2)} MB</td><td><button data-p="${esc(f.path)}">Download</button></td></tr>`).join('')+'</tbody></table>':'Nothing was written to the output folder.';
+  $('#outs').onclick=e=>{const b=e.target.closest('button[data-p]');if(b)download(`/v1/jobs/${encodeURIComponent(id)}/outputs/file?path=${encodeURIComponent(b.dataset.p)}`,b.dataset.p.split('/').pop(),b)};
+}
+async function download(url,name,btn){
+  const old=btn.textContent;btn.textContent='Downloading…';
+  try{const blob=await (await api(url)).blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);btn.textContent=old}
+  catch(e){btn.textContent=e.message}
+}
+setInterval(()=>{if(token)refresh()},5000);
+connect();
+}
+</script>
+</body>
+</html>

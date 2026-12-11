@@ -1,0 +1,1 @@
+"""VIScan training platform server."""
