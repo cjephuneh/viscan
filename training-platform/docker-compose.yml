@@ -34,3 +34,19 @@ services:
       dockerfile: images/base/Dockerfile
     image: viscan-train-base:latest
     profiles: ["build"]
+
+  # Cloudflare Tunnel: publishes the API and dashboard at https://ai.viscan.site
+  # without opening a port. Create the tunnel in the Cloudflare dashboard
+  # (Zero Trust > Networks > Tunnels), add the public hostname
+  # ai.viscan.site -> http://api:8700, and put its token in .env as
+  # CLOUDFLARE_TUNNEL_TOKEN (never in git). Enabled with COMPOSE_PROFILES=tunnel.
+  tunnel:
+    image: cloudflare/cloudflared:2025.11.1
+    container_name: viscan-train-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - api
+    profiles: ["tunnel"]
