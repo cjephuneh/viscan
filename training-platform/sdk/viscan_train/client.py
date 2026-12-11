@@ -112,7 +112,7 @@ class Client:
             response = self.session.request(method, self.url + path, **kwargs)
         except requests.ConnectionError as exc:
             raise ViscanTrainError(
-                f"Cannot reach {self.url}. Is Tailscale connected on this PC?"
+                f"Cannot reach {self.url}. Check the address and your internet connection."
             ) from exc
         if response.status_code >= 400:
             try:
